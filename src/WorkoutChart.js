@@ -6,7 +6,7 @@ import 'chartjs-adapter-date-fns';
 import { initializeApp } from 'firebase/app';
 // `set` is aliased: date-fns already exports a `set` into this module below.
 import { getDatabase, ref, onValue, query, orderByKey, startAt, endAt, set as dbSet } from 'firebase/database';
-import { getAuth, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, signInWithCustomToken, signInWithCredential, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
 import './WorkoutChart.css';
 import { set } from 'date-fns';
 import Stats from './Stats';
@@ -385,11 +385,17 @@ const WorkoutChart = () => {
     // is stripped from the address bar once consumed.
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
+        // googleIdToken: the phone's Google sign-in (current). authToken: a
+        // custom token, still accepted from older callers.
+        const googleIdToken = params.get('googleIdToken');
         const token = params.get('authToken');
-        if (token) {
-            signInWithCustomToken(auth, token).catch(err =>
-                console.warn('custom-token sign-in failed:', err.message));
+        const signIn = googleIdToken
+            ? signInWithCredential(auth, GoogleAuthProvider.credential(googleIdToken))
+            : token ? signInWithCustomToken(auth, token) : null;
+        if (signIn) {
+            signIn.catch(err => console.warn('URL-token sign-in failed:', err.message));
             params.delete('authToken');
+            params.delete('googleIdToken');
             const rest = params.toString();
             window.history.replaceState({}, '',
                 window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);

@@ -6,7 +6,7 @@ import 'chartjs-adapter-date-fns';
 import { initializeApp } from 'firebase/app';
 // `set` is aliased: date-fns already exports a `set` into this module below.
 import { getDatabase, ref, onValue, query, orderByKey, startAt, endAt, set as dbSet } from 'firebase/database';
-import { getAuth, signInWithCustomToken, signInWithCredential, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, signInWithCustomToken, signInWithCredential, signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
 import './WorkoutChart.css';
 import { set } from 'date-fns';
 import Stats from './Stats';
@@ -428,8 +428,38 @@ const WorkoutChart = () => {
     useEffect(() => {
         return onValue(ref(database, 'calorieGoals'), (snapshot) => {
             setCalorieGoals(snapshot.val() || {});
-        });
-    }, []);
+        }, () => {});
+    }, [canWriteGoal]); // signed in = can read; a denied read cancels the listener
+
+    // Monthly weight goals: weightGoals/<YYYY-MM> = target lbs. Optional per
+    // month (no key = no goal). Kept apart from goals/<YYYY-MM>, which the
+    // DataStudio and the advisor read as hour / day goals.
+    const [weightGoals, setWeightGoals] = useState({});
+    const [weightGoalDraft, setWeightGoalDraft] = useState('');
+    const [weightGoalStatus, setWeightGoalStatus] = useState(null);
+    const [stripEditing, setStripEditing] = useState(false);
+    useEffect(() => onValue(ref(database, 'weightGoals'), (snapshot) => {
+        setWeightGoals(snapshot.val() || {});
+    }, () => {}), [canWriteGoal]);
+
+    // The goal strip shows on every tab, so it reads the month's weigh-ins and
+    // today's calories itself (the charts only load their own mode's data).
+    const [stripWeights, setStripWeights] = useState({});
+    const [todayCalories, setTodayCalories] = useState(null);
+    useEffect(() => {
+        const y = dateRange.startDate.getFullYear();
+        const m = String(dateRange.startDate.getMonth() + 1).padStart(2, '0');
+        return onValue(query(ref(database, 'weightLog'), orderByKey(), startAt(`${y}-${m}-01`), endAt(`${y}-${m}-31`)),
+            (snapshot) => setStripWeights(snapshot.val() || {}), () => {});
+    }, [dateRange, canWriteGoal]);
+    useEffect(() => {
+        const n = new Date();
+        const key = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+        return onValue(ref(database, `calorieLog/${key}`), (snapshot) => {
+            const v = snapshot.val() || {};
+            setTodayCalories(Object.values(v).reduce((a, e) => a + (e && typeof e.kcal === 'number' ? e.kcal : 0), 0));
+        }, () => {});
+    }, [canWriteGoal]);
 
     // Add this useEffect near the other useEffects in your WorkoutChart component
     useEffect(() => {
@@ -535,7 +565,7 @@ const WorkoutChart = () => {
 
             return () => unsubscribe();
         }
-    }, [dateRange, mode]); // Add mode as a dependency
+    }, [dateRange, mode, canWriteGoal]); // re-fetch once signed in
 
     // Process data and update chart
     useEffect(() => {
@@ -558,6 +588,7 @@ const WorkoutChart = () => {
         // which made it look like the data was there but unplotted.
         calorieEntries,
         calorieGoals,
+        weightGoals,
         selectedActivities,
         selectedCardioActivities,
         selectedGroups,
@@ -1888,6 +1919,7 @@ const WorkoutChart = () => {
     // ----- Weight mode: line chart of Withings weigh-ins (weightLog) -----
     // Bounds chosen around lifetime extremes (189.5–231.2 lbs as of Aug 2026)
     const WEIGHT_COLOR = '#C58AF9';
+    const WEIGHT_GOAL_COLOR = '#93c47d';
     const WEIGHT_Y_MIN = 165;
     const WEIGHT_Y_MAX = 235;
 
@@ -1916,6 +1948,7 @@ const WorkoutChart = () => {
             label: function (context) {
                 const raw = context.raw;
                 if (!raw) return [];
+                if (context.dataset.label === 'Goal') return [`Goal: ${raw.y} lbs`];
                 const lines = [`${raw.lbs} lbs${raw.kg ? ` (${raw.kg} kg)` : ''}`];
                 if (raw.time) lines.push(`Time: ${to12Hour(raw.time)}`);
                 return lines;
@@ -1950,8 +1983,24 @@ const WorkoutChart = () => {
 
         const hasData = dataPoints.length > 0;
 
+        // Dashed line across the whole month at this month's goal, if any.
+        const monthStartTs = new Date(dateRange.startDate.getFullYear(), dateRange.startDate.getMonth(), 1).getTime();
+        const monthEndTs = new Date(dateRange.startDate.getFullYear(), dateRange.startDate.getMonth() + 1, 0).getTime();
+        const goalDatasets = monthWeightGoal != null ? [{
+            label: 'Goal',
+            data: [{ x: monthStartTs, y: monthWeightGoal }, { x: monthEndTs, y: monthWeightGoal }],
+            borderColor: WEIGHT_GOAL_COLOR,
+            borderDash: [6, 4],
+            borderWidth: 2,
+            pointRadius: 0,
+            pointHoverRadius: 0,
+            pointHitRadius: 0,
+            fill: false,
+            tension: 0
+        }] : [];
+
         const chartData = {
-            datasets: [{
+            datasets: [...goalDatasets, {
                 label: 'Weight',
                 data: dataPoints,
                 borderColor: WEIGHT_COLOR,
@@ -2354,6 +2403,59 @@ const WorkoutChart = () => {
             setGoalStatus({ ok: false, text: 'Save failed — not signed in' });
         }
     };
+
+    // ----- Monthly weight goal -----
+    const selectedMonthKey = `${dateRange.startDate.getFullYear()}-${String(dateRange.startDate.getMonth() + 1).padStart(2, '0')}`;
+    const monthWeightGoal = weightGoals[selectedMonthKey] != null ? Number(weightGoals[selectedMonthKey]) : null;
+
+    // Start / latest weigh-in of the selected month, and what's left to the goal.
+    const weightGoalStatus2 = useMemo(() => {
+        const pts = [];
+        Object.keys(stripWeights).sort().forEach(d => {
+            Object.keys(stripWeights[d] || {}).sort().forEach(ts => {
+                const e = stripWeights[d][ts];
+                if (e && typeof e.lbs === 'number') pts.push(e.lbs);
+            });
+        });
+        const start = pts.length ? pts[0] : null;
+        const latest = pts.length ? pts[pts.length - 1] : null;
+        const now = new Date();
+        const isCurrent = now.getFullYear() === dateRange.startDate.getFullYear() && now.getMonth() === dateRange.startDate.getMonth();
+        const lastDay = new Date(dateRange.startDate.getFullYear(), dateRange.startDate.getMonth() + 1, 0).getDate();
+        const daysLeft = isCurrent ? lastDay - now.getDate() : 0;
+        const toGo = (monthWeightGoal != null && latest != null) ? latest - monthWeightGoal : null;
+        return {
+            start, latest, isCurrent, toGo,
+            reached: toGo != null && toGo <= 0,
+            perWeek: (toGo != null && toGo > 0 && daysLeft > 0) ? toGo / (daysLeft / 7) : null,
+        };
+    }, [stripWeights, monthWeightGoal, dateRange]);
+
+    const saveWeightGoal = async () => {
+        const n = Math.round(Number(weightGoalDraft) * 10) / 10;
+        if (!(n >= 80 && n <= 400)) {
+            setWeightGoalStatus({ ok: false, text: 'Enter a weight between 80 and 400' });
+            return;
+        }
+        try {
+            await dbSet(ref(database, `weightGoals/${selectedMonthKey}`), n);
+            setWeightGoalStatus({ ok: true, text: `Goal set to ${n} lbs` });
+            setWeightGoalDraft('');
+            setStripEditing(false);
+        } catch (e) {
+            setWeightGoalStatus({ ok: false, text: 'Save failed — not signed in' });
+        }
+    };
+    const clearWeightGoal = async () => {
+        try {
+            await dbSet(ref(database, `weightGoals/${selectedMonthKey}`), null);
+            setWeightGoalStatus({ ok: true, text: 'Goal removed' });
+            setStripEditing(false);
+        } catch (e) {
+            setWeightGoalStatus({ ok: false, text: 'Save failed — not signed in' });
+        }
+    };
+    useEffect(() => { setWeightGoalStatus(null); setWeightGoalDraft(''); setStripEditing(false); }, [selectedMonthKey]);
 
     // Month summary + weekly trend + trajectory, shown in the right panel
     // while in weight mode.
@@ -2775,6 +2877,62 @@ const WorkoutChart = () => {
                     </h2>
                 </div>
 
+                {/* Goal strip — same on every tab */}
+                <div className="goal-strip">
+                    {!canWriteGoal && (
+                        <button
+                            className="goal-strip-item goal-strip-signin"
+                            onClick={() => signInWithPopup(getAuth(), new GoogleAuthProvider()).catch(() => {})}
+                            title="Your data is private - sign in with your Google account to see it"
+                        >
+                            Sign in with Google
+                        </button>
+                    )}
+                    {stripEditing ? (
+                        <span className="goal-strip-item goal-strip-editing">
+                            <span className="goal-strip-label">{dateRange.startDate.toLocaleString('default', { month: 'short' })} weight goal</span>
+                            <input
+                                type="number" min="80" max="400" step="0.1" autoFocus
+                                placeholder={monthWeightGoal != null ? String(monthWeightGoal) : 'lbs'}
+                                value={weightGoalDraft}
+                                onChange={(e) => { setWeightGoalDraft(e.target.value); setWeightGoalStatus(null); }}
+                                onKeyDown={(e) => { if (e.key === 'Enter') saveWeightGoal(); if (e.key === 'Escape') setStripEditing(false); }}
+                            />
+                            <button onClick={saveWeightGoal} disabled={!weightGoalDraft}>Set</button>
+                            {monthWeightGoal != null && <button onClick={clearWeightGoal} title="Remove this month's goal">Remove</button>}
+                            <button onClick={() => setStripEditing(false)} title="Cancel">✕</button>
+                            {weightGoalStatus && !weightGoalStatus.ok && <span className="goal-strip-err">{weightGoalStatus.text}</span>}
+                        </span>
+                    ) : monthWeightGoal != null ? (
+                        <span className="goal-strip-item" onClick={() => canWriteGoal && setStripEditing(true)} title="Click to change this month's goal">
+                            <span className="goal-strip-label">Weight goal</span>
+                            {weightGoalStatus2.latest != null ? weightGoalStatus2.latest.toFixed(1) : '—'}
+                            {' → '}<b>{monthWeightGoal.toFixed(1)}</b> lbs
+                            {weightGoalStatus2.reached ? (
+                                <span className="goal-strip-good"> · reached</span>
+                            ) : weightGoalStatus2.toGo != null && (
+                                <span className="goal-strip-dim">
+                                    {' · '}{weightGoalStatus2.toGo.toFixed(1)} to go
+                                    {weightGoalStatus2.perWeek != null && ` · ${weightGoalStatus2.perWeek.toFixed(1)}/wk needed`}
+                                </span>
+                            )}
+                        </span>
+                    ) : (
+                        <span className="goal-strip-item goal-strip-dim" onClick={() => canWriteGoal && setStripEditing(true)} title="Click to set a goal for this month">
+                            + Weight goal for {dateRange.startDate.toLocaleString('default', { month: 'long' })}
+                        </span>
+                    )}
+                    {weightGoalStatus2.isCurrent && (
+                        <span className="goal-strip-item" onClick={() => mode !== 'calories' && toggleSideMode('calories')}>
+                            <span className="goal-strip-label">Today</span>
+                            <span style={{ color: currentGoal != null && todayCalories > currentGoal ? '#f44336' : undefined }}>
+                                {(todayCalories || 0).toLocaleString()}
+                            </span>
+                            {currentGoal != null && <> / {currentGoal.toLocaleString()}</>} kcal
+                        </span>
+                    )}
+                </div>
+
                 {/* Chart Container — on mobile this becomes a flex row with a locked y-axis on the left and a horizontally scrollable wide chart on the right */}
                 <div className="chart-container">
                     <div className="y-axis-only" aria-hidden="true">
@@ -2905,8 +3063,72 @@ const WorkoutChart = () => {
                         )}
                         </>
                     ) : mode === 'weight' ? (
-                        // Weight mode: month summary instead of filters
-                        weightSummary ? (
+                        <>
+                        <div className="weight-summary calorie-goal-card">
+                            <div className="weight-summary-title">
+                                {dateRange.startDate.toLocaleString('default', { month: 'long' })} Weight Goal
+                            </div>
+                            <div className="calorie-goal-current" style={{ color: WEIGHT_GOAL_COLOR }}>
+                                {monthWeightGoal != null ? monthWeightGoal.toFixed(1) : '—'}
+                                <span className="calorie-goal-unit">lbs</span>
+                            </div>
+                            <div className="calorie-goal-edit">
+                                <input
+                                    type="number"
+                                    min="80"
+                                    max="400"
+                                    step="0.1"
+                                    placeholder={monthWeightGoal != null ? 'Change' : 'Set goal'}
+                                    value={weightGoalDraft}
+                                    onChange={(e) => { setWeightGoalDraft(e.target.value); setWeightGoalStatus(null); }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') saveWeightGoal(); }}
+                                    disabled={!canWriteGoal}
+                                />
+                                <button onClick={saveWeightGoal} disabled={!canWriteGoal || !weightGoalDraft}>Set</button>
+                                {monthWeightGoal != null && (
+                                    <button onClick={clearWeightGoal} disabled={!canWriteGoal} title="Remove this month's goal">✕</button>
+                                )}
+                            </div>
+                            {weightGoalStatus && (
+                                <div className={`calorie-goal-status ${weightGoalStatus.ok ? 'ok' : 'err'}`}>
+                                    {weightGoalStatus.text}
+                                </div>
+                            )}
+                            {!canWriteGoal && (
+                                <div className="calorie-goal-status">
+                                    Read-only here — open from the widget to edit
+                                </div>
+                            )}
+                            {monthWeightGoal != null && weightGoalStatus2.latest != null && (
+                                <>
+                                <div className="weight-summary-row">
+                                    <span>Month start</span><span>{weightGoalStatus2.start.toFixed(1)}</span>
+                                </div>
+                                <div className="weight-summary-row">
+                                    <span>Latest</span><span>{weightGoalStatus2.latest.toFixed(1)}</span>
+                                </div>
+                                <div className="weight-summary-row">
+                                    <span>To go</span>
+                                    <span style={{ color: weightGoalStatus2.reached ? '#93c47d' : undefined }}>
+                                        {weightGoalStatus2.reached ? 'Reached' : `${weightGoalStatus2.toGo.toFixed(1)} lbs`}
+                                    </span>
+                                </div>
+                                {weightSummary && weightSummary.projected != null && (
+                                    <div className="weight-summary-row">
+                                        <span>Projected</span>
+                                        <span style={{ color: weightSummary.projected <= monthWeightGoal ? '#93c47d' : '#f6b26b' }}>
+                                            {weightSummary.projected.toFixed(1)}
+                                            {weightSummary.projected > monthWeightGoal && ` (misses by ${(weightSummary.projected - monthWeightGoal).toFixed(1)})`}
+                                        </span>
+                                    </div>
+                                )}
+                                </>
+                            )}
+                            <div className="calorie-goal-note">
+                                Optional, one per month. No goal = no line.
+                            </div>
+                        </div>
+                        {weightSummary ? (
                             <>
                             <div className="weight-summary">
                                 <div className="weight-summary-title">Month Summary</div>
@@ -2965,7 +3187,8 @@ const WorkoutChart = () => {
                             </>
                         ) : (
                             <div className="no-results">No weight data this month</div>
-                        )
+                        )}
+                        </>
                     ) : mode === 'strength' ? (
                         // Strength mode activities
                         displayedActivities.map(activity => {

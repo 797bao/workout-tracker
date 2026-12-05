@@ -55,7 +55,16 @@ let currentDay = today.getDate().toString();
 let isCurrentMonth;
 
 const DateSidebar = ({ dateRange, setDateRange, isOpen, onClose, page, setPage }) => {
-
+    // Mobile: the menu is a bottom sheet shorter than its list, so on open
+    // scroll the selected month into view (isOpen is never set on desktop).
+    const sidebarRef = useRef(null);
+    useEffect(() => {
+        const sheet = sidebarRef.current;
+        const active = isOpen && sheet && sheet.querySelector('.month-item.active');
+        if (!active) return;
+        const below = active.offsetTop + active.offsetHeight - (sheet.scrollTop + sheet.clientHeight);
+        if (below > 0) sheet.scrollTop += below + 8;
+    }, [isOpen]);
 
     // Get current date to highlight active month
     const currentYear = dateRange.startDate.getFullYear().toString();
@@ -106,7 +115,7 @@ const DateSidebar = ({ dateRange, setDateRange, isOpen, onClose, page, setPage }
     };
 
     return (
-        <div className={`date-sidebar ${isOpen ? 'drawer-open' : ''}`}>
+        <div className={`date-sidebar ${isOpen ? 'drawer-open' : ''}`} ref={sidebarRef}>
             {/* Stats, Body Stats, Running and Measures pages — sit above the year list */}
             <div className="stats-nav-group">
                 {SIDE_PAGES.map(p => (
@@ -219,8 +228,9 @@ const WorkoutChart = () => {
         setIsMonthDropdownOpen(false);
     };
 
-    // Month list for the title-tap dropdown — most recent first, down to the
-    // earliest month we have data for (Aug 2024).
+    // Month list for the title-tap dropdown — from the earliest month we have
+    // data for (Aug 2024) up to now. Oldest first: the list opens upward from
+    // the bottom bar, so the newest months sit nearest the thumb.
     const monthDropdownOptions = useMemo(() => {
         const options = [];
         const today = new Date();
@@ -230,8 +240,20 @@ const WorkoutChart = () => {
             options.push({ year, month });
             if (month === 0) { month = 11; year--; } else { month--; }
         }
-        return options;
+        return options.reverse();
     }, []);
+
+    // On open, scroll the month list so the selected month is in view
+    // (centred), or to the newest month if the selection isn't listed.
+    const monthDropdownRef = useRef(null);
+    useEffect(() => {
+        const list = monthDropdownRef.current;
+        if (!isMonthDropdownOpen || !list) return;
+        const active = list.querySelector('.month-dropdown-item.active');
+        list.scrollTop = active
+            ? active.offsetTop - (list.clientHeight - active.offsetHeight) / 2
+            : list.scrollHeight;
+    }, [isMonthDropdownOpen]);
 
     // Track viewport so chart options (legend, y-axis labels) can adapt
     const [isMobileView, setIsMobileView] = useState(() => {
@@ -437,29 +459,18 @@ const WorkoutChart = () => {
     const [weightGoals, setWeightGoals] = useState({});
     const [weightGoalDraft, setWeightGoalDraft] = useState('');
     const [weightGoalStatus, setWeightGoalStatus] = useState(null);
-    const [stripEditing, setStripEditing] = useState(false);
     useEffect(() => onValue(ref(database, 'weightGoals'), (snapshot) => {
         setWeightGoals(snapshot.val() || {});
     }, () => {}), [canWriteGoal]);
 
-    // The goal strip shows on every tab, so it reads the month's weigh-ins and
-    // today's calories itself (the charts only load their own mode's data).
+    // The month's weigh-ins for the Weight goal card (start / latest / to go).
     const [stripWeights, setStripWeights] = useState({});
-    const [todayCalories, setTodayCalories] = useState(null);
     useEffect(() => {
         const y = dateRange.startDate.getFullYear();
         const m = String(dateRange.startDate.getMonth() + 1).padStart(2, '0');
         return onValue(query(ref(database, 'weightLog'), orderByKey(), startAt(`${y}-${m}-01`), endAt(`${y}-${m}-31`)),
             (snapshot) => setStripWeights(snapshot.val() || {}), () => {});
     }, [dateRange, canWriteGoal]);
-    useEffect(() => {
-        const n = new Date();
-        const key = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-        return onValue(ref(database, `calorieLog/${key}`), (snapshot) => {
-            const v = snapshot.val() || {};
-            setTodayCalories(Object.values(v).reduce((a, e) => a + (e && typeof e.kcal === 'number' ? e.kcal : 0), 0));
-        }, () => {});
-    }, [canWriteGoal]);
 
     // Add this useEffect near the other useEffects in your WorkoutChart component
     useEffect(() => {
@@ -2441,7 +2452,6 @@ const WorkoutChart = () => {
             await dbSet(ref(database, `weightGoals/${selectedMonthKey}`), n);
             setWeightGoalStatus({ ok: true, text: `Goal set to ${n} lbs` });
             setWeightGoalDraft('');
-            setStripEditing(false);
         } catch (e) {
             setWeightGoalStatus({ ok: false, text: 'Save failed — not signed in' });
         }
@@ -2450,12 +2460,11 @@ const WorkoutChart = () => {
         try {
             await dbSet(ref(database, `weightGoals/${selectedMonthKey}`), null);
             setWeightGoalStatus({ ok: true, text: 'Goal removed' });
-            setStripEditing(false);
         } catch (e) {
             setWeightGoalStatus({ ok: false, text: 'Save failed — not signed in' });
         }
     };
-    useEffect(() => { setWeightGoalStatus(null); setWeightGoalDraft(''); setStripEditing(false); }, [selectedMonthKey]);
+    useEffect(() => { setWeightGoalStatus(null); setWeightGoalDraft(''); }, [selectedMonthKey]);
 
     // Month summary + weekly trend + trajectory, shown in the right panel
     // while in weight mode.
@@ -2675,12 +2684,15 @@ const WorkoutChart = () => {
 
     return (
         <>
-            {/* Mobile Top Bar — hidden on desktop via CSS */}
-            <div className="mobile-top-bar">
+            {/* Mobile bottom bar (fixed to the bottom edge, in thumb reach) —
+                hidden on desktop via CSS. It stays above the backdrop, so each
+                button also closes what it opened. */}
+            <div className="mobile-bottom-bar">
                 <button
                     className="hamburger-button"
                     aria-label="Open date menu"
-                    onClick={() => { setIsDateDrawerOpen(true); setIsFilterDrawerOpen(false); setIsMonthDropdownOpen(false); }}
+                    aria-expanded={isDateDrawerOpen}
+                    onClick={() => { setIsDateDrawerOpen(prev => !prev); setIsFilterDrawerOpen(false); setIsMonthDropdownOpen(false); }}
                 >
                     <span className="hamburger-icon">
                         <span></span>
@@ -2706,7 +2718,8 @@ const WorkoutChart = () => {
                 <button
                     className="mobile-filter-button"
                     aria-label="Open filters"
-                    onClick={() => { setIsFilterDrawerOpen(true); setIsDateDrawerOpen(false); setIsMonthDropdownOpen(false); }}
+                    aria-expanded={isFilterDrawerOpen}
+                    onClick={() => { setIsFilterDrawerOpen(prev => !prev); setIsDateDrawerOpen(false); setIsMonthDropdownOpen(false); }}
                 >
                     <svg className="filter-icon" viewBox="0 0 24 24">
                         <path d="M3 5h18M6 12h12M10 19h4" />
@@ -2714,9 +2727,9 @@ const WorkoutChart = () => {
                 </button>
             </div>
 
-            {/* Month dropdown — appears under the top bar when the title is tapped */}
+            {/* Month dropdown — opens upward from the bottom bar when the title is tapped */}
             {isMonthDropdownOpen && (
-                <div className="month-dropdown" role="listbox">
+                <div className="month-dropdown" role="listbox" ref={monthDropdownRef}>
                     {monthDropdownOptions.map(({ year, month }) => {
                         const isActive =
                             year === dateRange.startDate.getFullYear() &&
@@ -2848,6 +2861,15 @@ const WorkoutChart = () => {
 
             <div className="chart-and-title" style={{ display: 'flex', flexDirection: 'column' }}>
                 <div className="side-mode-buttons side-mode-buttons-desktop">
+                    {!canWriteGoal && (
+                        <button
+                            className="google-signin-button"
+                            onClick={() => signInWithPopup(getAuth(), new GoogleAuthProvider()).catch(() => {})}
+                            title="Your data is private - sign in with your Google account to see it"
+                        >
+                            Sign in with Google
+                        </button>
+                    )}
                     <button
                         className={`weight-mode-button weight-mode-button-desktop ${mode === 'weight' ? 'active' : ''}`}
                         onClick={() => toggleSideMode('weight')}
@@ -2875,62 +2897,6 @@ const WorkoutChart = () => {
                     }}>
                         {dateRange.startDate.toLocaleString('default', { month: 'long' })} {dateRange.startDate.getFullYear()}
                     </h2>
-                </div>
-
-                {/* Goal strip — same on every tab */}
-                <div className="goal-strip">
-                    {!canWriteGoal && (
-                        <button
-                            className="goal-strip-item goal-strip-signin"
-                            onClick={() => signInWithPopup(getAuth(), new GoogleAuthProvider()).catch(() => {})}
-                            title="Your data is private - sign in with your Google account to see it"
-                        >
-                            Sign in with Google
-                        </button>
-                    )}
-                    {stripEditing ? (
-                        <span className="goal-strip-item goal-strip-editing">
-                            <span className="goal-strip-label">{dateRange.startDate.toLocaleString('default', { month: 'short' })} weight goal</span>
-                            <input
-                                type="number" min="80" max="400" step="0.1" autoFocus
-                                placeholder={monthWeightGoal != null ? String(monthWeightGoal) : 'lbs'}
-                                value={weightGoalDraft}
-                                onChange={(e) => { setWeightGoalDraft(e.target.value); setWeightGoalStatus(null); }}
-                                onKeyDown={(e) => { if (e.key === 'Enter') saveWeightGoal(); if (e.key === 'Escape') setStripEditing(false); }}
-                            />
-                            <button onClick={saveWeightGoal} disabled={!weightGoalDraft}>Set</button>
-                            {monthWeightGoal != null && <button onClick={clearWeightGoal} title="Remove this month's goal">Remove</button>}
-                            <button onClick={() => setStripEditing(false)} title="Cancel">✕</button>
-                            {weightGoalStatus && !weightGoalStatus.ok && <span className="goal-strip-err">{weightGoalStatus.text}</span>}
-                        </span>
-                    ) : monthWeightGoal != null ? (
-                        <span className="goal-strip-item" onClick={() => canWriteGoal && setStripEditing(true)} title="Click to change this month's goal">
-                            <span className="goal-strip-label">Weight goal</span>
-                            {weightGoalStatus2.latest != null ? weightGoalStatus2.latest.toFixed(1) : '—'}
-                            {' → '}<b>{monthWeightGoal.toFixed(1)}</b> lbs
-                            {weightGoalStatus2.reached ? (
-                                <span className="goal-strip-good"> · reached</span>
-                            ) : weightGoalStatus2.toGo != null && (
-                                <span className="goal-strip-dim">
-                                    {' · '}{weightGoalStatus2.toGo.toFixed(1)} to go
-                                    {weightGoalStatus2.perWeek != null && ` · ${weightGoalStatus2.perWeek.toFixed(1)}/wk needed`}
-                                </span>
-                            )}
-                        </span>
-                    ) : (
-                        <span className="goal-strip-item goal-strip-dim" onClick={() => canWriteGoal && setStripEditing(true)} title="Click to set a goal for this month">
-                            + Weight goal for {dateRange.startDate.toLocaleString('default', { month: 'long' })}
-                        </span>
-                    )}
-                    {weightGoalStatus2.isCurrent && (
-                        <span className="goal-strip-item" onClick={() => mode !== 'calories' && toggleSideMode('calories')}>
-                            <span className="goal-strip-label">Today</span>
-                            <span style={{ color: currentGoal != null && todayCalories > currentGoal ? '#f44336' : undefined }}>
-                                {(todayCalories || 0).toLocaleString()}
-                            </span>
-                            {currentGoal != null && <> / {currentGoal.toLocaleString()}</>} kcal
-                        </span>
-                    )}
                 </div>
 
                 {/* Chart Container — on mobile this becomes a flex row with a locked y-axis on the left and a horizontally scrollable wide chart on the right */}
@@ -3010,7 +2976,7 @@ const WorkoutChart = () => {
                             )}
                             {!canWriteGoal && (
                                 <div className="calorie-goal-status">
-                                    Read-only here — open from the widget to edit
+                                    Read-only — sign in with Google (top right) to edit
                                 </div>
                             )}
                             <div className="calorie-goal-note">
@@ -3096,7 +3062,7 @@ const WorkoutChart = () => {
                             )}
                             {!canWriteGoal && (
                                 <div className="calorie-goal-status">
-                                    Read-only here — open from the widget to edit
+                                    Read-only — sign in with Google (top right) to edit
                                 </div>
                             )}
                             {monthWeightGoal != null && weightGoalStatus2.latest != null && (

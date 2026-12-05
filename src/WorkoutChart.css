@@ -756,7 +756,7 @@ html, body {
    ========================================================== */
 
 /* Hidden on desktop by default — the @media block below re-shows them on mobile */
-.mobile-top-bar,
+.mobile-bottom-bar,
 .hamburger-button,
 .mobile-filter-button,
 .mobile-backdrop,
@@ -777,32 +777,35 @@ html, body {
     align-items: stretch !important;
   }
 
-  /* Root layout becomes column. Top padding clears the top bar AND the iOS notch /
-     dynamic-island safe area. Bottom padding clears the home-indicator safe area. */
+  /* Every control lives at the BOTTOM on phones (thumb reach; in the MyStats
+     app the WebView's bottom edge sits right on the app's own page-button
+     row). Root layout becomes a column: top padding clears only the status
+     bar / notch, bottom padding clears the fixed bottom bar + home indicator. */
   .workout-root {
     flex-direction: column !important;
     width: 100vw !important;
     height: 100dvh !important;
-    padding-top: calc(56px + var(--safe-top));
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: var(--safe-top);
+    padding-bottom: calc(56px + env(safe-area-inset-bottom));
     overflow: hidden;
     box-sizing: border-box;
   }
 
-  /* Mobile top bar — pushed below the notch / dynamic island */
-  .mobile-top-bar {
+  /* Mobile bottom bar — menu, month title, filters. Sits above the backdrop
+     and the sheets so its buttons stay tappable (and close what they open). */
+  .mobile-bottom-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     position: fixed;
-    top: 0;
+    bottom: 0;
     left: 0;
     right: 0;
-    height: calc(56px + var(--safe-top));
+    height: calc(56px + env(safe-area-inset-bottom));
     background-color: #1a1a1a;
-    border-bottom: 1px solid #2a2a2a;
-    padding: var(--safe-top) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
-    z-index: 50;
+    border-top: 1px solid #2a2a2a;
+    padding: 0 calc(12px + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(12px + env(safe-area-inset-left));
+    z-index: 120;
     box-sizing: border-box;
   }
 
@@ -880,24 +883,25 @@ html, body {
     color: #C58AF9;
     transition: transform 0.2s ease;
     line-height: 1;
+    transform: rotate(180deg); /* points up: the month list opens upward */
   }
 
   .title-caret.open {
-    transform: rotate(180deg);
+    transform: none;
   }
 
-  /* Month dropdown — slides down under the top bar when the title is tapped */
+  /* Month dropdown — opens upward from the bottom bar when the title is tapped */
   .month-dropdown {
     position: fixed;
-    top: calc(60px + var(--safe-top));
+    bottom: calc(62px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     z-index: 110;
     background-color: #2C2F38;
     border: 1px solid #3a3a3a;
     border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-    max-height: calc(70dvh - var(--safe-top));
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.6);
+    max-height: min(70dvh, calc(100dvh - 62px - 12px - var(--safe-top) - env(safe-area-inset-bottom)));
     overflow-y: auto;
     min-width: 170px;
     padding: 6px 0;
@@ -938,29 +942,38 @@ html, body {
     stroke-linejoin: round;
   }
 
-  /* Hide the original month/year H2 on mobile (now in top bar) */
+  /* Hide the original month/year H2 on mobile (now in the bottom bar) */
   .month-year-title { display: none !important; }
 
-  /* DATE DRAWER (left) — narrowed ~40% so it doesn't dominate the screen */
-  .date-sidebar {
+  /* Both drawers are bottom sheets: they rise from behind the bottom bar and
+     rest on top of it. Closed, they're pushed fully below the screen (the
+     extra 96px also hides their shadow behind the bar). */
+  .date-sidebar,
+  .filters-container {
     position: fixed !important;
-    top: 0;
+    top: auto !important;
     left: 0;
-    width: 47vw !important;
-    max-width: 180px !important;
+    right: 0;
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    width: 100% !important;
+    max-width: none !important;
     min-width: unset !important;
-    height: 100dvh !important;
     z-index: 100;
-    transform: translateX(-100%);
+    transform: translateY(calc(100% + 96px));
     transition: transform 0.3s ease;
     margin: 0 !important;
-    padding-top: calc(56px + var(--safe-top));
-    padding-bottom: env(safe-area-inset-bottom);
-    padding-left: env(safe-area-inset-left);
-    background-color: #1f2128;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
-    border-radius: 0 !important;
+    border-radius: 14px 14px 0 0 !important;
+    border-top: 1px solid #2a2a2a;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.5);
     box-sizing: border-box;
+  }
+
+  /* MENU SHEET (hamburger) — stats pages + the year / month list */
+  .date-sidebar {
+    height: auto !important;
+    max-height: min(70dvh, calc(100dvh - 56px - 12px - var(--safe-top) - env(safe-area-inset-bottom)));
+    padding: 8px env(safe-area-inset-right) 8px env(safe-area-inset-left);
+    background-color: #1f2128;
     font-size: 13px;
   }
 
@@ -973,38 +986,24 @@ html, body {
     font-size: 13px;
   }
 
-  .date-sidebar.drawer-open {
-    transform: translateX(0);
-  }
-
-  /* FILTERS DRAWER (right / bottom-sheet style) — narrowed ~15% */
-  .filters-container {
-    position: fixed !important;
-    top: calc(56px + var(--safe-top));
-    right: 0;
-    width: 70vw !important;
-    max-width: 290px !important;
-    min-width: unset !important;
-    height: calc(100dvh - 56px - var(--safe-top)) !important;
-    z-index: 100;
-    transform: translateX(100%);
-    transition: transform 0.3s ease;
-    background-color: #1a1a1a;
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.5);
-    padding-top: 0 !important;
-    padding-right: env(safe-area-inset-right);
-    padding-bottom: env(safe-area-inset-bottom);
-    box-sizing: border-box;
-    border-left: 1px solid #2a2a2a;
-  }
-
+  .date-sidebar.drawer-open,
   .filters-container.drawer-open {
-    transform: translateX(0);
+    transform: translateY(0);
   }
 
+  /* FILTERS SHEET — fixed height so the exercise list scrolls inside it */
+  .filters-container {
+    height: min(70dvh, calc(100dvh - 56px - 12px - var(--safe-top) - env(safe-area-inset-bottom))) !important;
+    background-color: #1a1a1a;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left) !important;
+  }
+
+  /* Search sits at the BOTTOM of the sheet, next to the thumb (and the keyboard) */
   .search-container {
+    order: 2;
     padding: 12px !important;
-    border-bottom: 1px solid #2a2a2a;
+    border-top: 1px solid #2a2a2a;
+    box-sizing: border-box;
   }
 
   .search-input {
@@ -1016,7 +1015,9 @@ html, body {
     padding: 8px 12px !important;
     margin-left: 0 !important;
     min-height: 0 !important;
-    height: calc(100dvh - 56px - 70px) !important;
+    height: auto !important;
+    flex: 1 1 auto;
+    box-sizing: border-box;
   }
 
   .activity-filter {
@@ -1069,11 +1070,12 @@ html, body {
   /* MODE / METRIC TOGGLES — relocate from absolute corners to flow.
      Grid: column 1 = mode toggle button (auto), column 2 = legend or metric toggle (fills row). */
   .mobile-controls-row {
+    order: 1; /* below the chart, right on top of the bottom bar */
     display: grid;
     grid-template-columns: auto 1fr auto;
     align-items: center;
     gap: 8px;
-    padding: 10px 12px 6px;
+    padding: 6px 12px 10px;
     width: 100%;
     box-sizing: border-box;
     flex-shrink: 0;
@@ -1235,42 +1237,20 @@ html, body {
   .mobile-top-bar-title {
     font-size: 19px;
   }
-  .date-sidebar { width: 55vw !important; }
-  .filters-container { width: 75vw !important; }
 }
 
 
-/* Goal strip under the month title — shown on every tab */
-.goal-strip {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px 20px;
-    margin: 0 0 8px;
+/* Sign-in pill, in the top-right button row (absolute, so it adds no height) */
+.google-signin-button {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 20px;
+    border: 1.5px solid #4285f4;
+    background: #4285f4;
+    color: #fff;
     font-size: 14px;
-    color: #e0e0e0;
-}
-.goal-strip-item {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    padding: 4px 12px;
-    border: 1px solid #3a3b3f;
-    border-radius: 999px;
+    font-weight: bold;
     cursor: pointer;
     white-space: nowrap;
 }
-.goal-strip-item:hover { border-color: #5f6368; }
-.goal-strip-item b { color: #93c47d; font-weight: 600; }
-.goal-strip-label { color: #9aa0a6; font-size: 12px; margin-right: 4px; }
-.goal-strip-dim { color: #9aa0a6; }
-.goal-strip-good { color: #93c47d; }
-
-.goal-strip-signin { background: #4285f4; border-color: #4285f4; color: #fff; font: inherit; }
-.goal-strip-signin:hover { background: #5a95f5; }
-
-.goal-strip-editing { cursor: default; align-items: center; gap: 6px; }
-.goal-strip-editing input { width: 70px; background: #2a2b2f; color: #e0e0e0; border: 1px solid #5f6368; border-radius: 4px; padding: 2px 6px; font: inherit; }
-.goal-strip-editing button { background: transparent; color: #e0e0e0; border: 1px solid #5f6368; border-radius: 4px; padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; }
-.goal-strip-editing button:hover:not(:disabled) { border-color: #93c47d; color: #93c47d; }
-.goal-strip-err { color: #f44336; font-size: 12px; }
+.google-signin-button:hover { background: #5a95f5; border-color: #5a95f5; }

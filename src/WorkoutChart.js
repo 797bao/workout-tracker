@@ -177,6 +177,19 @@ const WorkoutChart = () => {
 
     // Mobile: locked y-axis labels (rendered as plain HTML next to the scrollable main chart)
     const [yAxisLabels, setYAxisLabels] = useState([]);
+    // The locked y-axis column is exactly as wide as its widest label, plus the tick's
+    // 4px right gap and the column's 2px left padding. It was a fixed 42px: "300" is
+    // 19px wide, so ~19px of chart width sat empty on the left (measured on the phone,
+    // 2026-12-05). Measured, not guessed, so calorie labels like "2,500" still fit.
+    const yAxisWidth = useMemo(() => {
+        if (typeof document === 'undefined' || yAxisLabels.length === 0) return undefined;
+        const ctx = document.createElement('canvas').getContext('2d');
+        if (!ctx) return undefined;
+        const family = getComputedStyle(document.body).fontFamily || 'sans-serif';
+        ctx.font = `11px ${family}`;                 // .y-axis-tick font-size
+        const widest = Math.max(...yAxisLabels.map((t) => ctx.measureText(t.label).width));
+        return Math.ceil(widest) + 7;
+    }, [yAxisLabels]);
 
     // State variables
     const [page, setPage] = useState('chart'); // 'chart' | 'stats' | 'body' | 'running' | 'measurements'
@@ -2901,7 +2914,7 @@ const WorkoutChart = () => {
 
                 {/* Chart Container — on mobile this becomes a flex row with a locked y-axis on the left and a horizontally scrollable wide chart on the right */}
                 <div className="chart-container">
-                    <div className="y-axis-only" aria-hidden="true">
+                    <div className="y-axis-only" aria-hidden="true" style={yAxisWidth ? { width: yAxisWidth } : undefined}>
                         {yAxisLabels.map((t, i) => (
                             <div
                                 key={`${t.value}-${i}`}

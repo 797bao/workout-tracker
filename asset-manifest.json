@@ -1,13 +1,13 @@
 {
   "files": {
-    "main.css": "/workout-tracker/static/css/main.01f732b2.css",
-    "main.js": "/workout-tracker/static/js/main.64f329ff.js",
+    "main.css": "/workout-tracker/static/css/main.e750ca59.css",
+    "main.js": "/workout-tracker/static/js/main.a7f041a6.js",
     "index.html": "/workout-tracker/index.html",
-    "main.01f732b2.css.map": "/workout-tracker/static/css/main.01f732b2.css.map",
-    "main.64f329ff.js.map": "/workout-tracker/static/js/main.64f329ff.js.map"
+    "main.e750ca59.css.map": "/workout-tracker/static/css/main.e750ca59.css.map",
+    "main.a7f041a6.js.map": "/workout-tracker/static/js/main.a7f041a6.js.map"
   },
   "entrypoints": [
-    "static/css/main.01f732b2.css",
-    "static/js/main.64f329ff.js"
+    "static/css/main.e750ca59.css",
+    "static/js/main.a7f041a6.js"
   ]
 }

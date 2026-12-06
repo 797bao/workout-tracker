@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { getAuth, onAuthStateChanged, signInWithPopup, signInWithCredential, signInWithCustomToken, GoogleAuthProvider, signOut } from 'firebase/auth';
 import WorkoutChart from './WorkoutChart'; // importing it also initializes the Firebase app used by getAuth()
+import { handedGoogleIdToken } from './handoff';
 import './App.css';
 
 const OWNER_UID = 'G6LOOmF0nfQl8IeMeLGIDzEptYj1';
@@ -14,9 +15,10 @@ function App() {
 
   useEffect(() => {
     const auth = getAuth();
-    // MyStats / Electron open this page with ?googleIdToken (or an older ?authToken): sign in with it, then strip it.
+    // MyStats opens this page with #googleIdToken (handoff.js); older callers used ?googleIdToken / ?authToken.
+    // Sign in with it, then strip it.
     const params = new URLSearchParams(window.location.search);
-    const idt = params.get('googleIdToken'), tok = params.get('authToken');
+    const idt = handedGoogleIdToken || params.get('googleIdToken'), tok = params.get('authToken');
     const signIn = idt ? signInWithCredential(auth, GoogleAuthProvider.credential(idt)) : tok ? signInWithCustomToken(auth, tok) : null;
     if (signIn) {
       signIn.catch(err => console.warn('URL-token sign-in failed:', err.message));
